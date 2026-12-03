@@ -555,22 +555,16 @@ fn reset_recording_after_error(state: &Mutex<AppState>, app: &AppHandle, error: 
 }
 
 pub(crate) fn configure_pipeline_for_profile(
-    state: &mut AppState,
-    profile_name: &str,
-) -> Result<Database, String> {
-    let mut db = state.profile_mgr.open_db(profile_name)?;
-    let domain_context_path = state
-        .profile_mgr
-        .profile_path(profile_name)
-        .join("domain_context.json");
-    db.set_domain_context_path(domain_context_path);
-    let ngram_path = state
-        .profile_mgr
-        .profile_path(profile_name)
-        .join("ngram.json");
-    state.pipeline.set_ngram_model_path(ngram_path);
-    state.pipeline.try_reload(&db).map_err(|e| e.to_string())?;
-    Ok(db)
+    profiles: &ProfileManager,
+    name: &str,
+) -> Result<(Database, CorrectionPipeline), String> {
+    let mut db = profiles.open_db(name)?;
+    let dir = profiles.profile_path(name);
+    db.set_domain_context_path(dir.join("domain_context.json"));
+    let mut pipeline = CorrectionPipeline::new();
+    pipeline.set_ngram_model_path(dir.join("ngram.json"));
+    pipeline.try_reload(&db).map_err(|e| e.to_string())?;
+    Ok((db, pipeline))
 }
 
 /// Persist the session, run the correction pipeline, and stage the corrected
@@ -817,15 +811,22 @@ pub fn create_profile(state: State<'_, Mutex<AppState>>, name: String) -> Result
 
 #[tauri::command]
 pub fn switch_profile(state: State<'_, Mutex<AppState>>, name: String) -> Result<(), String> {
-    let mut state = lock_state(&state);
+    switch_profile_state(&mut lock_state(&state), name)
+}
+
+fn switch_profile_state(state: &mut AppState, name: String) -> Result<(), String> {
     ensure_context_mutation_allowed(state.recording.state())?;
-    let db = configure_pipeline_for_profile(&mut state, &name)?;
+    let (db, pipeline) = configure_pipeline_for_profile(&state.profile_mgr, &name)?;
+    let config = AppConfig {
+        active_profile: name.clone(),
+        ..state.config.clone()
+    };
+    save_config_to_disk(&state.config_dir, &config)?;
     state.profile_mgr.set_active(&name);
-    state.active_profile = name.clone();
+    state.active_profile = name;
     state.db = Some(db);
-    // Persist the active profile to config
-    state.config.active_profile = name;
-    save_config_to_disk(&state.config_dir, &state.config).ok();
+    state.pipeline = pipeline;
+    state.config = config;
     Ok(())
 }
 
@@ -847,7 +848,8 @@ pub fn reset_profile(state: State<'_, Mutex<AppState>>, name: String) -> Result<
     state.profile_mgr.reset_profile(&name).map(|_| ())?;
     // If this was the active profile, reopen its database and reload pipeline
     if name == state.active_profile {
-        let db = configure_pipeline_for_profile(&mut state, &name)?;
+        let (db, pipeline) = configure_pipeline_for_profile(&state.profile_mgr, &name)?;
+        state.pipeline = pipeline;
         state.profile_mgr.set_active(&name);
         state.db = Some(db);
     }
@@ -1237,6 +1239,40 @@ mod tests {
             std::process::id(),
             COUNTER.fetch_add(1, AtomicOrdering::Relaxed)
         ))
+    }
+
+    #[test]
+    fn failed_profile_persistence_preserves_the_previous_profile_and_rules() {
+        let dir = temporary_models_dir();
+        let profiles = ProfileManager::new(dir.join("profiles"));
+        for name in ["default", "new"] {
+            profiles.create_profile(name).unwrap();
+            profiles
+                .open_db(name)
+                .unwrap()
+                .teach_rule("testword", name)
+                .unwrap();
+        }
+        let config_dir = dir.join("settings");
+        let mut state = AppState::new(
+            profiles,
+            dir.clone(),
+            config_dir.clone(),
+            AppConfig::default(),
+        );
+        switch_profile_state(&mut state, "default".into()).unwrap();
+        std::fs::remove_file(config_path(&config_dir)).unwrap();
+        std::fs::create_dir(config_path(&config_dir)).unwrap();
+        assert!(switch_profile_state(&mut state, "new".into()).is_err());
+        assert_eq!(state.active_profile, "default");
+        assert_eq!(state.config.active_profile, "default");
+        assert_eq!(state.pipeline.process("testword").corrected, "default");
+        assert_eq!(
+            state.db.as_ref().unwrap().get_all_patterns().unwrap()[0].corrected,
+            "default"
+        );
+        drop(state);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

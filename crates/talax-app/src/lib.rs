@@ -44,7 +44,10 @@ pub fn run() {
                 "default".to_string()
             };
 
-            if let Ok(db) = commands::configure_pipeline_for_profile(&mut state, &profile_to_load) {
+            if let Ok((db, pipeline)) =
+                commands::configure_pipeline_for_profile(&state.profile_mgr, &profile_to_load)
+            {
+                state.pipeline = pipeline;
                 state.profile_mgr.set_active(&profile_to_load);
                 state.active_profile = profile_to_load;
                 state.db = Some(db);
