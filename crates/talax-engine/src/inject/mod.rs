@@ -180,8 +180,11 @@ impl TextInjector {
         // race and pastes the *original* clipboard instead of our text.
         thread::sleep(CLIPBOARD_SETTLE);
 
-        // Restore original clipboard content (best-effort; never propagate).
-        if let Some(original) = saved {
+        // A user or another app can replace the clipboard during the settle
+        // delay. Restore only while we can still read our own transcript.
+        if let Some(original) = saved
+            && self.get_clipboard().is_ok_and(|current| current == text)
+        {
             let _ = self.set_clipboard(&original);
         }
 
