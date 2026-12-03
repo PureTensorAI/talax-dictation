@@ -161,17 +161,19 @@ fn check_proxy_env(var: impl Fn(&str) -> Option<String>) -> Result<(), ModelErro
 }
 
 /// Deletes its path on drop unless disarmed (used for the temporary download file).
-struct TempFileGuard(PathBuf);
+struct TempFileGuard<'a>(Option<&'a std::path::Path>);
 
-impl TempFileGuard {
-    fn disarm(self) {
-        std::mem::forget(self);
+impl TempFileGuard<'_> {
+    fn disarm(mut self) {
+        self.0 = None;
     }
 }
 
-impl Drop for TempFileGuard {
+impl Drop for TempFileGuard<'_> {
     fn drop(&mut self) {
-        let _ = fs::remove_file(&self.0);
+        if let Some(path) = self.0 {
+            let _ = fs::remove_file(path);
+        }
     }
 }
 
@@ -290,7 +292,7 @@ impl ModelManager {
         let dest = self.model_file_path(spec);
         let tmp_dest = self.temp_model_file_path(spec);
         // Removes the temporary file on every exit path that did not rename it.
-        let guard = TempFileGuard(tmp_dest.clone());
+        let guard = TempFileGuard(Some(&tmp_dest));
 
         tracing::info!(model = spec.name, %url, "starting model download");
 
