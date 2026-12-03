@@ -34,6 +34,7 @@
     model_loaded: false,
     warnings: [],
   });
+  let loadError = $state("");
   let loading = $state(true);
   let saving = $state(false);
   let saveMessage = $state("");
@@ -41,12 +42,18 @@
 
   async function loadData() {
     loading = true;
-    [config, models, diagnostics] = await Promise.all([
-      getAppConfig(),
-      getAvailableModels(),
-      getRuntimeDiagnostics(),
-    ]);
-    loading = false;
+    loadError = "";
+    try {
+      [config, models, diagnostics] = await Promise.all([
+        getAppConfig(),
+        getAvailableModels(),
+        getRuntimeDiagnostics(),
+      ]);
+    } catch (error) {
+      loadError = `Failed to load settings: ${error}`;
+    } finally {
+      loading = false;
+    }
   }
 
   async function refreshModels() {
@@ -103,7 +110,7 @@
       <button
         class="btn primary"
         onclick={handleSave}
-        disabled={saving || loading}
+        disabled={saving || loading || !!loadError}
       >
         {saving ? "Saving..." : "Save"}
       </button>
@@ -112,6 +119,11 @@
 
   {#if loading}
     <div class="empty-state">Loading settings...</div>
+  {:else if loadError}
+    <div class="empty-state" role="alert">
+      <p>{loadError}</p>
+      <button onclick={loadData}>Retry</button>
+    </div>
   {:else}
     <div class="settings-sections">
       <!-- Hotkey -->

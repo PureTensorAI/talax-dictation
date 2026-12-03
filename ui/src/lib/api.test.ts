@@ -43,19 +43,10 @@ describe("api failure fallbacks", () => {
     await expect(getSession("missing")).rejects.toBe("No active profile");
   });
 
-  it("returns complete fallback config and diagnostics", async () => {
+  it("propagates config errors and returns fallback diagnostics", async () => {
     mockInvoke.mockRejectedValue(new Error("ipc unavailable"));
 
-    await expect(getAppConfig()).resolves.toEqual({
-      hotkey: "Ctrl+Shift+Space",
-      model: "small.en-q5_1",
-      review_mode: "review_first",
-      injection_strategy: "clipboard_only",
-      active_profile: "default",
-      vad_enabled: true,
-      pre_roll_ms: 300,
-      silence_stop_ms: 700,
-    });
+    await expect(getAppConfig()).rejects.toThrow("ipc unavailable");
 
     await expect(getRuntimeDiagnostics()).resolves.toEqual({
       platform: "unknown",

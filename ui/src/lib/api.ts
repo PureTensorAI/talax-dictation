@@ -251,20 +251,7 @@ export async function injectReviewText(text: string): Promise<void> {
 // ---------------------------------------------------------------------------
 
 export async function getAppConfig(): Promise<AppConfig> {
-  try {
-    return await invoke<AppConfig>("get_app_config");
-  } catch {
-    return {
-      hotkey: "Ctrl+Shift+Space",
-      model: "small.en-q5_1",
-      review_mode: "review_first",
-      injection_strategy: "clipboard_only",
-      active_profile: "default",
-      vad_enabled: true,
-      pre_roll_ms: 300,
-      silence_stop_ms: 700,
-    };
-  }
+  return await invoke<AppConfig>("get_app_config");
 }
 
 export async function getRuntimeDiagnostics(): Promise<RuntimeDiagnostics> {

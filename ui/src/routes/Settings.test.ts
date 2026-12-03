@@ -2,6 +2,17 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import { beforeEach, expect, it, vi } from "vitest";
 import Settings from "./Settings.svelte";
 
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: vi.fn(async (command: string) => {
+    if (command === "get_app_config") return {
+      hotkey: "Ctrl+Shift+Space", model: "small.en-q5_1", review_mode: "review_first",
+      injection_strategy: "clipboard_only", active_profile: "default", vad_enabled: true,
+      pre_roll_ms: 300, silence_stop_ms: 700,
+    };
+    throw new Error("probe unavailable");
+  }),
+}));
+
 const api = vi.hoisted(() => ({
   getAvailableModels: vi.fn(),
   saveAppConfig: vi.fn(),
@@ -46,4 +57,17 @@ it("refreshes downloaded models without replacing the unsaved settings draft", a
   expect(api.saveAppConfig).toHaveBeenCalledWith(expect.objectContaining({
     model: "tiny.en", vad_enabled: false,
   }));
+});
+
+it("keeps Save disabled until a failed settings read is retried", async () => {
+  const { invoke } = await import("@tauri-apps/api/core");
+  const read = vi.mocked(invoke);
+  read.mockRejectedValueOnce(new Error("settings offline"));
+  render(Settings);
+  const alert = await screen.findByRole("alert");
+  expect(alert.textContent).toContain("settings offline");
+  expect((screen.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(true);
+  await fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  await screen.findByRole("checkbox");
+  expect((screen.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(false);
 });

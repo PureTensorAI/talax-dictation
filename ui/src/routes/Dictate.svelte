@@ -25,6 +25,7 @@
   let modelReady = $state(false);
   let modelLoading = $state(false);
   let hotkey = $state("Ctrl+Shift+Space");
+  let configError = $state("");
   let reviewMode = $state("review_first");
   let editingIndex: number | null = $state(null);
   let editValue = $state("");
@@ -191,6 +192,8 @@
     getAppConfig().then((cfg) => {
       hotkey = cfg.hotkey;
       reviewMode = cfg.review_mode;
+    }).catch((error) => {
+      configError = `Failed to load dictation settings: ${error}`;
     });
     checkModel();
 
@@ -265,9 +268,13 @@
     </button>
   </div>
 
+  {#if configError}
+    <p role="alert">{configError}</p>
+  {:else}
   <p class="hotkey-hint">
     Hotkey: <kbd>{hotkey}</kbd>
   </p>
+  {/if}
 
   {#if changes.length > 0}
     <div class="changes-bar">
