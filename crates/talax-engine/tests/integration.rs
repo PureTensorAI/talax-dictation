@@ -915,3 +915,40 @@ fn session_limit_returns_the_newest_take_within_a_second() {
     tdb.exec_sql("UPDATE sessions SET created_at = '2026-01-01 00:00:00'");
     assert_eq!(db.list_sessions(1).unwrap()[0].id, "second");
 }
+
+#[test]
+fn concurrent_profile_clones_preserve_the_winning_copy() {
+    let tmp = tempfile::tempdir().unwrap();
+    let manager = ProfileManager::new(tmp.path().into());
+    manager.create_profile("source").unwrap();
+    manager
+        .open_db("source")
+        .unwrap()
+        .create_session("keep", "", 1.0)
+        .unwrap();
+    let start = std::sync::Barrier::new(8);
+    std::thread::scope(|scope| {
+        let contenders: Vec<_> = (0..8)
+            .map(|_| {
+                scope.spawn(|| {
+                    start.wait();
+                    manager.clone_profile("source", "copy")
+                })
+            })
+            .collect();
+        let wins = contenders
+            .into_iter()
+            .map(|t| t.join().unwrap())
+            .filter(Result::is_ok)
+            .count();
+        assert_eq!(wins, 1);
+    });
+    assert!(
+        manager
+            .open_db("copy")
+            .unwrap()
+            .get_session_detail("keep")
+            .unwrap()
+            .is_some()
+    );
+}

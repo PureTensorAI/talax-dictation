@@ -94,10 +94,7 @@ impl ProfileManager {
     pub fn create_profile(&self, name: &str) -> Result<PathBuf, String> {
         validate_profile_name(name)?;
         let dir = self.base_dir.join(name);
-        if dir.exists() {
-            return Err(format!("Profile '{name}' already exists"));
-        }
-        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        reserve_profile_dir(&dir, name)?;
 
         // Create empty database
         let db_path = dir.join("corrections.db");
@@ -146,10 +143,7 @@ impl ProfileManager {
         if !src.exists() {
             return Err(format!("Source profile '{source}' does not exist"));
         }
-        if dst.exists() {
-            return Err(format!("Target profile '{target}' already exists"));
-        }
-
+        reserve_profile_dir(&dst, target)?;
         if let Err(err) = clone_profile_contents(&src, &dst, source, target) {
             let _ = std::fs::remove_dir_all(&dst);
             return Err(err);
@@ -184,14 +178,23 @@ impl ProfileManager {
     }
 }
 
+// Only the caller that created the directory may initialize or clean it up.
+fn reserve_profile_dir(dir: &Path, name: &str) -> Result<(), String> {
+    std::fs::create_dir(dir).map_err(|err| {
+        if err.kind() == std::io::ErrorKind::AlreadyExists {
+            format!("Profile '{name}' already exists")
+        } else {
+            err.to_string()
+        }
+    })
+}
+
 fn clone_profile_contents(
     src: &Path,
     dst: &Path,
     source: &str,
     target: &str,
 ) -> Result<(), String> {
-    std::fs::create_dir_all(dst).map_err(|e| e.to_string())?;
-
     for entry in std::fs::read_dir(src).map_err(|e| e.to_string())? {
         let entry = entry.map_err(|e| e.to_string())?;
         let ty = entry.file_type().map_err(|e| e.to_string())?;
