@@ -269,6 +269,29 @@ impl Database {
         Ok(())
     }
 
+    /// Record a new, unreviewed take and its staged correction as one unit.
+    pub fn record_transcription(
+        &self,
+        id: &str,
+        duration: f64,
+        model: &str,
+        original: &str,
+        corrected: &str,
+    ) -> SqlResult<()> {
+        let tx = self.conn.unchecked_transaction()?;
+        tx.execute(
+            "INSERT INTO sessions (id, audio_file, duration_sec, whisper_model, total_segments)
+             VALUES (?1, '', ?2, ?3, 1)",
+            params![id, duration, model],
+        )?;
+        tx.execute(
+            "INSERT INTO segments (session_id, segment_index, start_time, end_time, original_text, corrected_text)
+             VALUES (?1, 0, 0, ?2, ?3, ?4)",
+            params![id, duration, original, corrected],
+        )?;
+        tx.commit()
+    }
+
     /// Add segments to a session.
     pub fn add_segments(&self, session_id: &str, segments: &[(f64, f64, &str)]) -> SqlResult<()> {
         let mut stmt = self.conn.prepare(

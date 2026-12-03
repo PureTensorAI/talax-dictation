@@ -573,29 +573,6 @@ pub(crate) fn configure_pipeline_for_profile(
     Ok(db)
 }
 
-fn persist_transcription_session(
-    state: &mut AppState,
-    raw_result: &talax_engine::whisper::transcriber::TranscribeResult,
-    duration_sec: f64,
-) -> Result<String, String> {
-    let db = state.db.as_ref().ok_or("No active profile")?;
-    let session_id = next_session_id();
-    db.create_session_with_model(&session_id, "", duration_sec, &state.config.model)
-        .map_err(|e| e.to_string())?;
-
-    let aggregate_text = raw_result.full_text.trim().to_string();
-    let segment_text = if aggregate_text.is_empty() {
-        raw_result.full_text.clone()
-    } else {
-        aggregate_text
-    };
-    let segments = vec![(0.0, duration_sec, segment_text.as_str())];
-    db.add_segments(&session_id, &segments)
-        .map_err(|e| e.to_string())?;
-
-    Ok(session_id)
-}
-
 /// Persist the session, run the correction pipeline, and stage the corrected
 /// text — all under one lock. Errors are returned (never `?`-propagated past
 /// the caller's cleanup) so the recording state machine can always reset.
@@ -604,14 +581,23 @@ fn stage_transcription(
     raw_result: &talax_engine::whisper::transcriber::TranscribeResult,
     duration_sec: f64,
 ) -> Result<(PipelineResult, bool, String), String> {
-    let session_id = persist_transcription_session(state, raw_result, duration_sec)?;
+    let db = state.db.as_ref().ok_or("No active profile")?;
+    let session_id = next_session_id();
     let corrected = state.pipeline.process(&raw_result.full_text);
-    state
-        .db
-        .as_ref()
-        .ok_or("No active profile")?
-        .stage_corrections(&session_id, &[(0, corrected.corrected.as_str())])
-        .map_err(|e| e.to_string())?;
+    let trimmed = raw_result.full_text.trim();
+    let original = if trimmed.is_empty() {
+        &raw_result.full_text
+    } else {
+        trimmed
+    };
+    db.record_transcription(
+        &session_id,
+        duration_sec,
+        &state.config.model,
+        original,
+        &corrected.corrected,
+    )
+    .map_err(|e| e.to_string())?;
     let auto_inject = auto_inject_enabled(&state.config);
     Ok((corrected, auto_inject, session_id))
 }

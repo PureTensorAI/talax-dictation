@@ -266,13 +266,7 @@ impl Server {
         let session_id = if record {
             let id = new_session_id();
             self.db
-                .create_session(&id, "", 0.0)
-                .map_err(|e| e.to_string())?;
-            self.db
-                .add_segments(&id, &[(0.0, 0.0, text)])
-                .map_err(|e| e.to_string())?;
-            self.db
-                .stage_corrections(&id, &[(0, result.corrected.as_str())])
+                .record_transcription(&id, 0.0, "unknown", text, &result.corrected)
                 .map_err(|e| e.to_string())?;
             Value::String(id)
         } else {

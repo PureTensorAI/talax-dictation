@@ -450,3 +450,24 @@ fn correction_protocol_preserves_multiline_formatting() {
     assert_eq!(r["changes"].as_array().unwrap().len(), 1);
     assert!(s.close().success());
 }
+
+#[test]
+fn a_failed_record_can_be_retried_without_leaving_an_empty_session() {
+    let prof = profile_with_names(&[]);
+    let mut s = Sidecar::start(prof.path(), None);
+    s.ok(json!({"op": "health"}));
+    let conn = rusqlite::Connection::open(prof.path().join("corrections.db")).unwrap();
+    conn.execute_batch(
+        "CREATE TRIGGER reject_segment BEFORE INSERT ON segments
+        BEGIN SELECT RAISE(ABORT, 'segment write failed'); END",
+    )
+    .unwrap();
+    let req = json!({"op": "correct", "text": "hello", "record": true});
+    assert_eq!(s.send(req.clone())["ok"], false);
+    conn.execute_batch("DROP TRIGGER reject_segment").unwrap();
+    s.ok(req);
+    let count: i64 = conn
+        .query_row("SELECT COUNT(*) FROM sessions", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(count, 1);
+}
