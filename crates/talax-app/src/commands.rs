@@ -361,7 +361,13 @@ pub fn save_config_to_disk(config_dir: &Path, config: &AppConfig) -> Result<(), 
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
     let contents = toml::to_string_pretty(config).map_err(|e| e.to_string())?;
-    std::fs::write(&path, contents).map_err(|e| e.to_string())?;
+    use std::io::Write;
+    let mut staged = tempfile::NamedTempFile::new_in(config_dir).map_err(|e| e.to_string())?;
+    staged
+        .write_all(contents.as_bytes())
+        .map_err(|e| e.to_string())?;
+    staged.as_file().sync_all().map_err(|e| e.to_string())?;
+    staged.persist(&path).map_err(|e| e.to_string())?;
     Ok(())
 }
 
@@ -1286,6 +1292,38 @@ mod tests {
 
         assert!(active_partial.exists());
         let _ = std::fs::remove_dir_all(models_dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn failed_config_write_preserves_the_previous_file() {
+        const CHILD_DIR: &str = "TALAX_TEST_LIMITED_CONFIG_DIR";
+        if let Some(dir) = std::env::var_os(CHILD_DIR) {
+            let oversized = AppConfig {
+                hotkey: "x".repeat(4096),
+                ..AppConfig::default()
+            };
+            assert!(save_config_to_disk(Path::new(&dir), &oversized).is_err());
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = config_path(dir.path());
+        let old = b"hotkey = \"Alt+F7\"\n";
+        std::fs::write(&path, old).unwrap();
+        // Isolate the file-size limit to the test child. Ignore SIGXFSZ so the
+        // short write returns an error to the same code used by Settings.
+        let child = std::process::Command::new("sh")
+            .args(["-c", r#"ulimit -f 1 && trap '' XFSZ && exec "$@""#, "sh"])
+            .arg(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "commands::tests::failed_config_write_preserves_the_previous_file",
+            ])
+            .env(CHILD_DIR, dir.path())
+            .status()
+            .unwrap();
+        assert!(child.success());
+        assert_eq!(std::fs::read(path).unwrap(), old);
     }
 
     #[test]
