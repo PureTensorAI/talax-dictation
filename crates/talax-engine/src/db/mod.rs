@@ -781,7 +781,7 @@ impl Database {
         let mut stmt = self.conn.prepare(
             "SELECT s.id, s.created_at, s.duration_sec, s.total_segments, s.reviewed
              FROM sessions s
-             ORDER BY s.created_at DESC
+             ORDER BY s.created_at DESC, s.rowid DESC
              LIMIT ?1",
         )?;
 

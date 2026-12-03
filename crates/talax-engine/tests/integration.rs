@@ -905,3 +905,13 @@ fn listed_pattern_reports_a_taught_rules_actual_auto_apply_flag() {
     assert_eq!(patterns[0].frequency, 1);
     assert!(patterns[0].auto_apply);
 }
+
+#[test]
+fn session_limit_returns_the_newest_take_within_a_second() {
+    let tdb = TestDb::new();
+    let db = tdb.open();
+    db.create_session("first", "", 1.0).unwrap();
+    db.create_session("second", "", 1.0).unwrap();
+    tdb.exec_sql("UPDATE sessions SET created_at = '2026-01-01 00:00:00'");
+    assert_eq!(db.list_sessions(1).unwrap()[0].id, "second");
+}
