@@ -896,3 +896,12 @@ fn pipeline_learns_correction_end_to_end_via_save_corrections() {
         result.changes
     );
 }
+
+#[test]
+fn listed_pattern_reports_a_taught_rules_actual_auto_apply_flag() {
+    let db = Database::open_memory().unwrap();
+    db.teach_rule("teebo", "Tibo").unwrap();
+    let patterns = db.get_all_patterns().unwrap();
+    assert_eq!(patterns[0].frequency, 1);
+    assert!(patterns[0].auto_apply);
+}

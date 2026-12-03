@@ -380,6 +380,7 @@ mod tests {
                 confidence: 1.0,
                 context_before: None,
                 context_after: None,
+                auto_apply: true,
             },
             CorrectionPattern {
                 original: "teh".to_string(),
@@ -388,6 +389,7 @@ mod tests {
                 confidence: 1.0,
                 context_before: None,
                 context_after: None,
+                auto_apply: true,
             },
         ]);
 

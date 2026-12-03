@@ -32,6 +32,7 @@ export interface CorrectionPattern {
   corrected: string;
   frequency: number;
   confidence: number;
+  auto_apply: boolean;
   context_before: string | null;
   context_after: string | null;
 }

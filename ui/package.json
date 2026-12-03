@@ -1,7 +1,7 @@
 {
   "name": "talax-ui",
   "private": true,
-  "version": "1.14.32",
+  "version": "1.14.33",
   "type": "module",
   "scripts": {
     "dev": "vite dev",

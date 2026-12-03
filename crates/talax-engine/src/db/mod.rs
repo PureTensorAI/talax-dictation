@@ -85,6 +85,7 @@ pub struct CorrectionPattern {
     pub confidence: f64,
     pub context_before: Option<String>,
     pub context_after: Option<String>,
+    pub auto_apply: bool,
 }
 
 /// Domain context loaded from JSON.
@@ -189,7 +190,7 @@ impl Database {
     /// Get auto-apply correction patterns.
     pub fn get_auto_corrections(&self) -> SqlResult<Vec<CorrectionPattern>> {
         let mut stmt = self.conn.prepare(
-            "SELECT original, corrected, frequency, confidence, context_before, context_after
+            "SELECT original, corrected, frequency, confidence, context_before, context_after, COALESCE(auto_apply, 0)
              FROM correction_patterns WHERE auto_apply = 1
              ORDER BY frequency DESC",
         )?;
@@ -201,7 +202,7 @@ impl Database {
     /// Get all correction patterns.
     pub fn get_all_patterns(&self) -> SqlResult<Vec<CorrectionPattern>> {
         let mut stmt = self.conn.prepare(
-            "SELECT original, corrected, frequency, confidence, context_before, context_after
+            "SELECT original, corrected, frequency, confidence, context_before, context_after, COALESCE(auto_apply, 0)
              FROM correction_patterns ORDER BY frequency DESC",
         )?;
 
@@ -910,6 +911,7 @@ fn map_correction_pattern(row: &rusqlite::Row<'_>) -> SqlResult<CorrectionPatter
         confidence: row.get(3)?,
         context_before: row.get(4)?,
         context_after: row.get(5)?,
+        auto_apply: row.get(6)?,
     })
 }
 

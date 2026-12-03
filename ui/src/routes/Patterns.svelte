@@ -139,8 +139,8 @@
               <td class="num">{pattern.frequency}</td>
               <td class="num">{(pattern.confidence * 100).toFixed(0)}%</td>
               <td class="center">
-                <span class="badge" class:active={pattern.confidence >= 0.75 && pattern.frequency >= 3}>
-                  {pattern.confidence >= 0.75 && pattern.frequency >= 3 ? "Yes" : "No"}
+                <span class="badge" class:active={pattern.auto_apply}>
+                  {pattern.auto_apply ? "Yes" : "No"}
                 </span>
               </td>
             </tr>

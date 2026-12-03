@@ -40,6 +40,7 @@ function pattern(original: string): CorrectionPattern {
     corrected: "fixed",
     frequency: 3,
     confidence: 0.9,
+    auto_apply: true,
     context_before: null,
     context_after: null,
   };
@@ -96,4 +97,13 @@ describe("Patterns load failure", () => {
     expect(alert.textContent).toContain("No active profile");
     expect(screen.queryByText("No correction patterns yet.")).toBeNull();
   });
+});
+
+it("shows a newly taught rule as active on its first use", async () => {
+  api.getPatterns.mockResolvedValue([
+    { ...pattern("teebo"), frequency: 1, confidence: 1, auto_apply: true },
+  ]);
+  render(PatternsView);
+  expect(await screen.findByText("teebo")).toBeTruthy();
+  expect(screen.getByText("Yes")).toBeTruthy();
 });
