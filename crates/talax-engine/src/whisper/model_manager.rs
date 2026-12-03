@@ -283,6 +283,10 @@ impl ModelManager {
         agent: &ureq::Agent,
         progress_callback: impl Fn(u64, u64),
     ) -> Result<PathBuf, ModelError> {
+        // Independent app processes can start while a download is in flight.
+        // Shared locks allow overlapping writers, but exclude startup cleanup.
+        let lock = self.download_lock()?;
+        lock.lock_shared()?;
         let dest = self.model_file_path(spec);
         let tmp_dest = self.temp_model_file_path(spec);
         // Removes the temporary file on every exit path that did not rename it.
@@ -393,11 +397,28 @@ impl ModelManager {
         ))
     }
 
+    fn download_lock(&self) -> std::io::Result<fs::File> {
+        fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(self.models_dir.join(".downloads.lock"))
+    }
+
     fn cleanup_partial_downloads(&self) -> Result<(), ModelError> {
+        let mut partials = Vec::new();
         for entry in fs::read_dir(&self.models_dir)? {
-            let entry = entry?;
-            let path = entry.path();
-            if path.extension().and_then(|ext| ext.to_str()) == Some("part") {
+            let path = entry?.path();
+            if path.extension().is_some_and(|ext| ext == "part") {
+                partials.push(path);
+            }
+        }
+        if !partials.is_empty()
+            && let Ok(lock) = self.download_lock()
+            && lock.try_lock().is_ok()
+        {
+            for path in partials {
                 let _ = fs::remove_file(path);
             }
         }
@@ -736,6 +757,21 @@ mod tests {
         assert_eq!(fs::read(&path).unwrap(), BODY);
         assert!(part_files(&dir).is_empty());
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn starting_a_second_manager_during_download_preserves_the_transfer() {
+        let dir = tmp_dir();
+        let manager = ModelManager::new(dir.clone()).unwrap();
+        let url = serve_body(BODY, std::time::Duration::ZERO);
+        let path = manager
+            .download_spec(&test_spec(3, BODY_SHA), &url, &local_agent(), |_, _| {
+                ModelManager::new(dir.clone()).unwrap();
+            })
+            .unwrap();
+        assert_eq!(fs::read(path).unwrap(), BODY);
+        assert!(part_files(&dir).is_empty());
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
