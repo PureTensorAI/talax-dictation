@@ -248,11 +248,10 @@ fn case_match(original: &str, replacement: &str) -> String {
         && first.is_uppercase()
         && chars.all(|c| c.is_lowercase() || !c.is_alphabetic())
     {
-        let mut r = replacement.to_string();
-        if let Some(c) = r.get_mut(0..1) {
-            c.make_ascii_uppercase();
+        let mut chars = replacement.chars();
+        if let Some(initial) = chars.next() {
+            return initial.to_uppercase().chain(chars).collect();
         }
-        return r;
     }
     replacement.to_string()
 }
@@ -269,6 +268,8 @@ mod tests {
     #[test]
     fn test_case_match_title() {
         assert_eq!(case_match("Hockingface", "Hugging Face"), "Hugging Face");
+        assert_eq!(case_match("Eric", "éric"), "Éric");
+        assert_eq!(case_match("Thing", "þing"), "Þing");
     }
 
     #[test]
