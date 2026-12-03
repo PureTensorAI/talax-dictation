@@ -286,19 +286,27 @@ impl NgramCorrector {
             if score < threshold
                 && let Some(candidates) = self.model.corrections_index.get(w2.as_str())
             {
-                for candidate in candidates {
-                    let cand_score = self.score_word(&candidate.to_lowercase(), w0, w1);
-                    if cand_score > score * 2.0 {
-                        suggestions.push(Change {
-                            layer: "ngram".to_string(),
-                            position: Some(i - 2),
-                            original: w2.clone(),
-                            corrected: candidate.clone(),
-                            rule_freq: None,
-                            original_score: Some(score),
-                            corrected_score: Some(cand_score),
-                        });
-                    }
+                let best = candidates
+                    .iter()
+                    .map(|candidate| {
+                        (
+                            candidate,
+                            self.score_word(&candidate.to_lowercase(), w0, w1),
+                        )
+                    })
+                    .max_by(|(_, a), (_, b)| a.total_cmp(b));
+                if let Some((candidate, cand_score)) = best
+                    && cand_score > score * 2.0
+                {
+                    suggestions.push(Change {
+                        layer: "ngram".to_string(),
+                        position: Some(i - 2),
+                        original: w2.clone(),
+                        corrected: candidate.clone(),
+                        rule_freq: None,
+                        original_score: Some(score),
+                        corrected_score: Some(cand_score),
+                    });
                 }
             }
         }
@@ -355,6 +363,23 @@ mod tests {
         let (corrected, changes) = corrector.apply("  teh\tquick\n\nbrown fox  ");
         assert_eq!(corrected, "  the\tquick\n\nbrown fox  ");
         assert_eq!(changes.len(), 1);
+    }
+
+    #[test]
+    fn strongest_candidate_wins_once_regardless_of_rule_order() {
+        let mut corrector = NgramCorrector::new();
+        let mut training = vec!["try strong".to_owned(); 80];
+        training.extend(vec!["try weaker".to_owned(); 20]);
+        corrector.train(&training);
+        for order in [["strong", "weaker"], ["weaker", "strong"]] {
+            corrector.model.corrections_index.insert(
+                "mistake".into(),
+                order.into_iter().map(str::to_owned).collect(),
+            );
+            let (text, changes) = corrector.apply("try mistake");
+            assert_eq!(text, "try strong");
+            assert_eq!(changes.len(), 1);
+        }
     }
 
     #[test]
