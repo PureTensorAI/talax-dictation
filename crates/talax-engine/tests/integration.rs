@@ -952,3 +952,31 @@ fn concurrent_profile_clones_preserve_the_winning_copy() {
             .is_some()
     );
 }
+
+#[test]
+fn repeated_appends_and_legacy_duplicate_positions_preserve_all_segments() {
+    let tdb = TestDb::new();
+    let db = tdb.open();
+    db.create_session("take", "", 3.0).unwrap();
+    db.add_segments("take", &[(0., 1., "one"), (1., 2., "two")])
+        .unwrap();
+    db.add_segments("take", &[(2., 3., "three")]).unwrap();
+    let check = |db: &Database| {
+        let detail = db.get_session_detail("take").unwrap().unwrap();
+        let entries: Vec<_> = detail
+            .segments
+            .iter()
+            .map(|s| (s.segment_index, s.original_text.as_str()))
+            .collect();
+        assert_eq!(entries, [(0, "one"), (1, "two"), (2, "three")]);
+        assert_eq!(db.list_sessions(1).unwrap()[0].segment_count, 3);
+    };
+    check(&db);
+    drop(db);
+    tdb.exec_sql(
+        "DROP INDEX idx_segments_position;
+        UPDATE segments SET segment_index = 0 WHERE segment_index = 2;
+        UPDATE sessions SET total_segments = 1;",
+    );
+    check(&tdb.open());
+}

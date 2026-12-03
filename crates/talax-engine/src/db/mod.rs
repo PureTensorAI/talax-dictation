@@ -129,6 +129,7 @@ impl Database {
         conn.execute_batch("PRAGMA synchronous=NORMAL;")?;
         conn.execute_batch(SCHEMA)?;
         migrate_manual_column(&conn)?;
+        migrate_segment_positions(&conn)?;
         Ok(Self {
             conn,
             domain_context_path: None,
@@ -142,6 +143,7 @@ impl Database {
         conn.execute_batch("PRAGMA foreign_keys=ON;")?;
         conn.execute_batch(SCHEMA)?;
         migrate_manual_column(&conn)?;
+        migrate_segment_positions(&conn)?;
         Ok(Self {
             conn,
             domain_context_path: None,
@@ -294,19 +296,30 @@ impl Database {
 
     /// Add segments to a session.
     pub fn add_segments(&self, session_id: &str, segments: &[(f64, f64, &str)]) -> SqlResult<()> {
-        let mut stmt = self.conn.prepare(
-            "INSERT INTO segments (session_id, segment_index, start_time, end_time, original_text)
-             VALUES (?1, ?2, ?3, ?4, ?5)",
+        let tx = rusqlite::Transaction::new_unchecked(
+            &self.conn,
+            rusqlite::TransactionBehavior::Immediate,
         )?;
-        for (i, (start, end, text)) in segments.iter().enumerate() {
-            stmt.execute(params![session_id, i as i64, start, end, text])?;
+        let next: i64 = tx.query_row(
+            "SELECT COALESCE(MAX(segment_index), -1) + 1 FROM segments WHERE session_id = ?1",
+            [session_id],
+            |row| row.get(0),
+        )?;
+        {
+            let mut insert = tx.prepare(
+                "INSERT INTO segments (session_id, segment_index, start_time, end_time, original_text)
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+            )?;
+            for (i, (start, end, text)) in segments.iter().enumerate() {
+                insert.execute(params![session_id, next + i as i64, start, end, text])?;
+            }
         }
-        // Update session segment count
-        self.conn.execute(
-            "UPDATE sessions SET total_segments = ?1 WHERE id = ?2",
-            params![segments.len() as i64, session_id],
+        tx.execute(
+            "UPDATE sessions SET total_segments = (SELECT COUNT(*) FROM segments WHERE session_id = ?1)
+             WHERE id = ?1",
+            [session_id],
         )?;
-        Ok(())
+        tx.commit()
     }
 
     /// Save user corrections, update patterns, rebuild auto-apply flags.
@@ -884,6 +897,34 @@ impl Database {
             auto_apply_count: auto_count,
         })
     }
+}
+
+fn migrate_segment_positions(conn: &Connection) -> SqlResult<()> {
+    let indexed: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type = 'index' AND name = 'idx_segments_position')",
+        [],
+        |row| row.get(0),
+    )?;
+    if indexed {
+        return Ok(());
+    }
+    let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
+    // Repeated appends in older databases restarted numbering at zero.
+    // Keep row ids (and their correction evidence) and recover insertion order.
+    tx.execute_batch(
+        "WITH damaged AS (
+             SELECT session_id FROM segments GROUP BY session_id
+             HAVING COUNT(*) != COUNT(DISTINCT segment_index)
+         ), ordered AS MATERIALIZED (
+             SELECT id, ROW_NUMBER() OVER (PARTITION BY session_id ORDER BY id) - 1 AS position
+             FROM segments WHERE session_id IN (SELECT session_id FROM damaged)
+         )
+         UPDATE segments SET segment_index = ordered.position FROM ordered WHERE segments.id = ordered.id;
+         UPDATE sessions SET total_segments = (SELECT COUNT(*) FROM segments WHERE session_id = sessions.id)
+         WHERE total_segments IS NOT (SELECT COUNT(*) FROM segments WHERE session_id = sessions.id);
+         CREATE UNIQUE INDEX IF NOT EXISTS idx_segments_position ON segments(session_id, segment_index);",
+    )?;
+    tx.commit()
 }
 
 fn migrate_manual_column(conn: &Connection) -> SqlResult<()> {
