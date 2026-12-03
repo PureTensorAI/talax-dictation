@@ -21,6 +21,9 @@ use crate::recording::{RecordingEvent, RecordingOrchestrator, RecordingState, Tr
 // Shared types
 // ---------------------------------------------------------------------------
 
+const MAX_PRE_ROLL_MS: u32 = 2_000;
+const MAX_SILENCE_STOP_MS: u32 = 3_000;
+
 /// Application configuration persisted to the Tauri-managed config directory.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -285,6 +288,8 @@ fn parse_config(contents: &str) -> Option<LoadedConfig> {
 /// `"clipbord"` previously fell through the `_` arm of
 /// [`injection_mode_from_config`] and enabled that path.
 fn sanitize_loaded_config(mut config: AppConfig) -> AppConfig {
+    config.pre_roll_ms = config.pre_roll_ms.min(MAX_PRE_ROLL_MS);
+    config.silence_stop_ms = config.silence_stop_ms.min(MAX_SILENCE_STOP_MS);
     if !matches!(
         config.injection_strategy.as_str(),
         "clipboard" | "clipboard_only" | "type_out"
@@ -446,11 +451,11 @@ fn validate_config_values(config: &AppConfig) -> Result<(), String> {
         return Err(format!("invalid active_profile: {}", config.active_profile));
     }
 
-    if config.pre_roll_ms > 2_000 {
+    if config.pre_roll_ms > MAX_PRE_ROLL_MS {
         return Err("pre_roll_ms must be between 0 and 2000".to_string());
     }
 
-    if config.silence_stop_ms > 3_000 {
+    if config.silence_stop_ms > MAX_SILENCE_STOP_MS {
         return Err("silence_stop_ms must be between 0 and 3000".to_string());
     }
 
@@ -1324,6 +1329,20 @@ mod tests {
             .unwrap();
         assert!(child.success());
         assert_eq!(std::fs::read(path).unwrap(), old);
+    }
+
+    #[test]
+    fn disk_config_bounds_capture_allocations_on_strict_and_recovery_paths() {
+        for extra in ["", "vad_enabled = 1"] {
+            let dir = tempfile::tempdir().unwrap();
+            let contents = format!("pre_roll_ms = 2001\nsilence_stop_ms = 3001\n{extra}\n");
+            let path = config_path(dir.path());
+            std::fs::write(&path, &contents).unwrap();
+            let config = load_or_create_config(dir.path());
+            assert_eq!(config.pre_roll_ms, MAX_PRE_ROLL_MS);
+            assert_eq!(config.silence_stop_ms, MAX_SILENCE_STOP_MS);
+            assert_eq!(std::fs::read_to_string(path).unwrap(), contents);
+        }
     }
 
     #[test]
