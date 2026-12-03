@@ -67,11 +67,8 @@ impl CaptureHandle {
             let _ = handle.join();
         }
 
-        let mut all_samples = Vec::new();
-        while let Ok(chunk) = self.samples_rx.try_recv() {
-            all_samples.extend_from_slice(&chunk);
-        }
-        all_samples
+        // The worker sends one completed, filtered take before exiting.
+        self.samples_rx.try_recv().unwrap_or_default()
     }
 }
 
@@ -208,7 +205,7 @@ fn spawn_capture_thread(settings: CaptureSettings) -> Result<CaptureHandle, Stri
         let mut processor = ChunkProcessor::new(recorder.config(), settings);
         let mut filtered_samples = Vec::new();
 
-        match recorder.start() {
+        match recorder.start_streaming() {
             Ok(chunk_rx) => {
                 let _ = startup_tx.send(Ok(()));
 

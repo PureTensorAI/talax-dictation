@@ -197,12 +197,11 @@ impl CaptureBuffer {
     }
 }
 
-#[cfg(not(test))]
 fn process_captured_chunk(
     data: &[i16],
     spec: ChunkSpec,
     buffer: &Arc<Mutex<CaptureBuffer>>,
-    acc_tx: &Sender<Vec<i16>>,
+    acc_tx: Option<&Sender<Vec<i16>>>,
     chunk_tx: &Sender<Vec<i16>>,
 ) {
     // Downmix to mono if needed.
@@ -229,7 +228,9 @@ fn process_captured_chunk(
 
     while buffer.pending.len() >= spec.chunk_samples {
         let chunk: Vec<i16> = buffer.pending.drain(..spec.chunk_samples).collect();
-        let _ = acc_tx.send(chunk.clone());
+        if let Some(tx) = acc_tx {
+            let _ = tx.send(chunk.clone());
+        }
         let _ = chunk_tx.send(chunk);
     }
 }
@@ -280,17 +281,27 @@ impl AudioRecorder {
     /// On test builds this returns immediately with a dummy receiver (no
     /// actual audio device is opened).
     pub fn start(&mut self) -> Result<Receiver<Vec<i16>>, CaptureError> {
+        self.start_inner(true)
+    }
+
+    /// Stream chunks (including the tail at stop) without retaining a second
+    /// copy of the recording. In this mode `stop` returns an empty vector.
+    pub fn start_streaming(&mut self) -> Result<Receiver<Vec<i16>>, CaptureError> {
+        self.start_inner(false)
+    }
+
+    fn start_inner(&mut self, retain_samples: bool) -> Result<Receiver<Vec<i16>>, CaptureError> {
         if self.running.load(Ordering::SeqCst) {
             return Err(CaptureError::AlreadyRunning);
         }
 
         let (chunk_tx, chunk_rx) = mpsc::channel::<Vec<i16>>();
-        let (acc_tx, acc_rx) = mpsc::channel::<Vec<i16>>();
+        let (acc_tx, acc_rx) = retain_samples.then(mpsc::channel::<Vec<i16>>).unzip();
 
         self.running.store(true, Ordering::SeqCst);
         self.chunk_tx = Some(chunk_tx.clone());
-        self.accumulator_tx = Some(acc_tx.clone());
-        self.accumulator_rx = Some(acc_rx);
+        self.accumulator_tx = acc_tx.clone();
+        self.accumulator_rx = acc_rx;
         let spec = ChunkSpec {
             device_channels: self.config.channels as usize,
             device_rate: self.config.sample_rate,
@@ -396,7 +407,7 @@ impl AudioRecorder {
     fn start_cpal_stream(
         &mut self,
         chunk_tx: Sender<Vec<i16>>,
-        acc_tx: Sender<Vec<i16>>,
+        acc_tx: Option<Sender<Vec<i16>>>,
         buffer: Arc<Mutex<CaptureBuffer>>,
     ) -> Result<(), CaptureError> {
         use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
@@ -443,7 +454,7 @@ impl AudioRecorder {
                             if !running.load(Ordering::Relaxed) {
                                 return;
                             }
-                            process_captured_chunk(data, spec, &buffer, &acc_tx, &chunk_tx);
+                            process_captured_chunk(data, spec, &buffer, acc_tx.as_ref(), &chunk_tx);
                         },
                         move |err| {
                             tracing::error!("audio capture error: {}", err);
@@ -466,7 +477,13 @@ impl AudioRecorder {
                             }
                             let converted: Vec<i16> =
                                 data.iter().copied().map(u16_to_i16).collect();
-                            process_captured_chunk(&converted, spec, &buffer, &acc_tx, &chunk_tx);
+                            process_captured_chunk(
+                                &converted,
+                                spec,
+                                &buffer,
+                                acc_tx.as_ref(),
+                                &chunk_tx,
+                            );
                         },
                         move |err| {
                             tracing::error!("audio capture error: {}", err);
@@ -489,7 +506,13 @@ impl AudioRecorder {
                             }
                             let converted: Vec<i16> =
                                 data.iter().copied().map(f32_to_i16).collect();
-                            process_captured_chunk(&converted, spec, &buffer, &acc_tx, &chunk_tx);
+                            process_captured_chunk(
+                                &converted,
+                                spec,
+                                &buffer,
+                                acc_tx.as_ref(),
+                                &chunk_tx,
+                            );
                         },
                         move |err| {
                             tracing::error!("audio capture error: {}", err);
@@ -701,5 +724,27 @@ mod tests {
 
         assert_eq!(recorder.stop().unwrap(), tail);
         assert_eq!(chunk_rx.recv().unwrap(), tail);
+    }
+    #[test]
+    fn streaming_capture_delivers_complete_chunks_and_the_tail_without_a_second_copy() {
+        let mut recorder = AudioRecorder::new(AudioConfig::default());
+        let rx = recorder.start_streaming().unwrap();
+        assert!(recorder.accumulator_tx.is_none() && recorder.accumulator_rx.is_none());
+        let spec = ChunkSpec {
+            device_channels: 1,
+            device_rate: 16_000,
+            target_rate: 16_000,
+            chunk_samples: 2,
+        };
+        process_captured_chunk(
+            &[11, 22, 33],
+            spec,
+            recorder.capture_buffer.as_ref().unwrap(),
+            recorder.accumulator_tx.as_ref(),
+            recorder.chunk_tx.as_ref().unwrap(),
+        );
+        assert_eq!(rx.try_recv().unwrap(), vec![11, 22]);
+        assert!(recorder.stop().unwrap().is_empty());
+        assert_eq!(rx.try_recv().unwrap(), vec![33]);
     }
 }
