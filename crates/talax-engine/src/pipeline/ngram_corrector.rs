@@ -198,7 +198,11 @@ impl NgramCorrector {
 
         self.set_corrections_index_from_patterns(patterns);
 
-        if let Some(path) = &self.model_path {
+        // With no reviewed texts, the cache is the only possible source of
+        // training data. A failed or unsupported load must leave it intact.
+        if !texts.is_empty()
+            && let Some(path) = &self.model_path
+        {
             let _ = self.save(path);
         }
     }
@@ -387,6 +391,18 @@ mod tests {
             assert_eq!(text, "try strong");
             assert_eq!(changes.len(), 1);
         }
+    }
+
+    #[test]
+    fn an_empty_training_set_preserves_an_unreadable_cache_for_recovery() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("ngram.json");
+        let previous = b"{incomplete legacy cache";
+        std::fs::write(&path, previous).unwrap();
+        let mut corrector = NgramCorrector::with_model_path(path.clone());
+        corrector.rebuild_from_training_data(&[], &[]);
+        assert!(!corrector.is_trained());
+        assert_eq!(std::fs::read(path).unwrap(), previous);
     }
 
     #[test]
