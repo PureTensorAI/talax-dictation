@@ -204,10 +204,8 @@ impl NgramCorrector {
     }
 
     /// Interpolated trigram probability.
-    fn score_word(&self, w2: &str, w0: &str, w1: &str) -> f64 {
+    fn score_word(&self, w2: &str, w0: &str, w1: &str, total_uni: f64) -> f64 {
         let (lambda1, lambda2, lambda3) = (0.6, 0.3, 0.1);
-        let total_uni: u32 = self.model.unigrams.values().sum();
-        let total_uni = total_uni.max(1) as f64;
         let vocab_size = self.model.vocab.len().max(1) as f64;
 
         let p_uni =
@@ -277,21 +275,30 @@ impl NgramCorrector {
         padded.extend(words);
         padded.push("</s>".to_string());
 
+        let total_uni = std::cell::LazyCell::new(|| {
+            self.model
+                .unigrams
+                .values()
+                .map(|&n| u64::from(n))
+                .sum::<u64>()
+                .max(1) as f64
+        });
         let mut suggestions = Vec::new();
 
         for i in 2..padded.len() - 1 {
             let (w0, w1, w2) = (&padded[i - 2], &padded[i - 1], &padded[i]);
-            let score = self.score_word(w2, w0, w1);
+            let Some(candidates) = self.model.corrections_index.get(w2.as_str()) else {
+                continue;
+            };
+            let score = self.score_word(w2, w0, w1, *total_uni);
 
-            if score < threshold
-                && let Some(candidates) = self.model.corrections_index.get(w2.as_str())
-            {
+            if score < threshold {
                 let best = candidates
                     .iter()
                     .map(|candidate| {
                         (
                             candidate,
-                            self.score_word(&candidate.to_lowercase(), w0, w1),
+                            self.score_word(&candidate.to_lowercase(), w0, w1, *total_uni),
                         )
                     })
                     .max_by(|(_, a), (_, b)| a.total_cmp(b));
