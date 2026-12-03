@@ -1,7 +1,7 @@
 //! SQLite database for corrections, patterns, and sessions.
 
 use rusqlite::{Connection, OptionalExtension, Result as SqlResult, params};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 const SCHEMA: &str = r#"
@@ -384,6 +384,7 @@ impl Database {
                     WordAlignment::Replace {
                         original,
                         corrected,
+                        ..
                     } => {
                         let Some((original, corrected)) =
                             normalize_learned_pair(original, corrected)
@@ -649,14 +650,16 @@ impl Database {
         let final_words: Vec<&str> = final_text.split_whitespace().collect();
         let pipeline_words: Vec<&str> = pipeline_text.split_whitespace().collect();
 
-        let pipeline_replaces: HashSet<(String, String)> =
+        let pipeline_replaces: HashMap<usize, (String, String)> =
             align_word_sequences(&orig_words, &pipeline_words)
                 .into_iter()
                 .filter_map(|op| match op {
                     WordAlignment::Replace {
                         original,
                         corrected,
-                    } => normalize_learned_pair(original, corrected),
+                        original_index,
+                    } => normalize_learned_pair(original, corrected)
+                        .map(|pair| (original_index, pair)),
                     _ => None,
                 })
                 .collect();
@@ -677,11 +680,14 @@ impl Database {
                 WordAlignment::Replace {
                     original,
                     corrected,
+                    original_index,
                 } => {
                     let Some(pair) = normalize_learned_pair(original, corrected) else {
                         continue;
                     };
-                    if pipeline_replaces.contains(&pair) || !seen.insert(pair.clone()) {
+                    if pipeline_replaces.get(&original_index) == Some(&pair)
+                        || !seen.insert(pair.clone())
+                    {
                         continue;
                     }
                     transaction.execute(
@@ -1021,6 +1027,7 @@ pub struct Stats {
 enum WordAlignment<'a> {
     Equal(&'a str),
     Replace {
+        original_index: usize,
         original: &'a str,
         corrected: &'a str,
     },
@@ -1064,6 +1071,7 @@ fn align_word_sequences<'a>(
                     ops.push(WordAlignment::Equal(original[i - 1]));
                 } else {
                     ops.push(WordAlignment::Replace {
+                        original_index: i - 1,
                         original: original[i - 1],
                         corrected: corrected[j - 1],
                     });

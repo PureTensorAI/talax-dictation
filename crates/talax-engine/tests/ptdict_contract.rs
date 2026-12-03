@@ -550,3 +550,21 @@ fn taught_rule_survives_resave_of_reviewed_segment() {
 fn taught_rule_survives_resave_that_still_contains_the_replacement() {
     taught_rule_survives_resave("the cat sat");
 }
+
+#[test]
+fn a_pipeline_replacement_only_excludes_its_own_source_position_from_learning() {
+    let db = Database::open_memory().unwrap();
+    db.create_session("s", "", 1.0).unwrap();
+    db.add_segments("s", &[(0.0, 1.0, "ask teebo then teebo")])
+        .unwrap();
+    db.stage_corrections("s", &[(0, "ask Tibo then teebo")])
+        .unwrap();
+    let learned = db
+        .learn_from_review("s", "please ask Tibo then Tibo")
+        .unwrap();
+    assert_eq!(
+        learned.patterns,
+        vec![("teebo".to_owned(), "Tibo".to_owned())]
+    );
+    assert_eq!(db.list_rules().unwrap()[0].frequency, 1);
+}
